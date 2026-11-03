@@ -61,13 +61,13 @@
 #define LED_5_MIN_PW (uint16_t)((PWM_CNT_TOP / 5) * 4)
 #define LED_6_MIN_PW (uint16_t)((PWM_CNT_TOP / 10) * 9)
 #define VSENSE_DIV_RATIO			45		//Voltage divider ratio; 660k over 15k
-#define VBUS_2MV_PER_TICK		(1.28f * VSENSE_DIV_RATIO) / 1024.0f
+#define VBUS_2MV_PER_TICK		(1.28f * VSENSE_DIV_RATIO) / 1.024f
 
-#define BRAKE_VOLTAGE_START_2MV	(20000 / 2)	//Start braking at this DC voltage
-#define BRAKE_VOLTAGE_END_2MV	(30000 / 2)	//Start braking at this DC voltage
+#define BRAKE_VOLTAGE_START_2MV	(40000 / 2)	//Start braking at this DC voltage
+#define BRAKE_VOLTAGE_END_2MV	(50000 / 2)	//Full braking at this DC voltage
 #define BRAKE_VOLTAGE_START_ADC	(uint16_t) (BRAKE_VOLTAGE_START_2MV / VBUS_2MV_PER_TICK)	//Start braking at this ADC reading
 #define BRAKE_VOLTAGE_END_ADC	(uint16_t) (BRAKE_VOLTAGE_END_2MV / VBUS_2MV_PER_TICK)	//Max braking at this ADC reading
-#define BRAKE_VOLTAGE_GRADIENT (BRAKE_VOLTAGE_END_ADC - BRAKE_VOLTAGE_START_ADC) / PWM_CNT_TOP // PWM ticks per ADC
+#define BRAKE_VOLTAGE_GRADIENT ((float)(BRAKE_VOLTAGE_END_2MV - BRAKE_VOLTAGE_START_2MV) / (float)PWM_CNT_TOP) // PWM ticks per 2mV
 
 
 #define ADC_CONV_AVG_SAMPLES			16 //Average over 16 samples per channel
@@ -92,8 +92,8 @@ volatile uint16_t dbg_var[10];
 volatile uint16_t last_timer_cnt = 0;
 volatile bool adc_isr_running = false;
 
-uint16_t vmot_2mv = 0;
-uint16_t vpsu_2mv = 0;
+uint16_t vmot_2mv = 1;
+uint16_t vpsu_2mv = 2;
 
 
 #define NUM_ADC_CHAN 2
@@ -102,7 +102,9 @@ volatile uint16_t adc_conv_sum[NUM_ADC_CHAN];
 volatile uint8_t adc_conv_cnt[NUM_ADC_CHAN];
 volatile uint8_t curr_adc_conv = 0;
 volatile uint16_t adc_res[NUM_ADC_CHAN];
+uint16_t brake_pw = 0;
 
+volatile uint16_t adc_isr_cnt = 0;
 
 typedef enum {
 	FET_1_ON,
@@ -194,21 +196,22 @@ void adc_schedule_next_measurement(void)
 uint16_t calc_brake_pw(uint16_t vmot_2mv)
 {
 	//For now, let PW just increase linearly
+	//Something is wrong here
+	//10000-15000 to 0...5000
 	if(vmot_2mv <= BRAKE_VOLTAGE_START_2MV)
 	{
 		return 0;
 	}
 	else if(vmot_2mv >= BRAKE_VOLTAGE_END_2MV)
 	{
-		return PWM_CNT_TOP;
+		return PWM_CNT_TOP - 1;
 	}
-	return (vmot_2mv - BRAKE_VOLTAGE_START_2MV) * BRAKE_VOLTAGE_GRADIENT;
+	return (float)(vmot_2mv - BRAKE_VOLTAGE_START_2MV) * BRAKE_VOLTAGE_GRADIENT;
 }
 
 int main(void)
 {
     /* Replace with your application code */
-	uint16_t brake_pw = 0;
 	LED1_DDR |= (1<<LED1_IO);
 	LED2_DDR |= (1<<LED2_IO);
 	LED3_DDR |= (1<<LED3_IO);
@@ -232,13 +235,19 @@ int main(void)
 	TCCR1B = (1<<WGM12) | (1<<WGM13);
 	TIMSK = (1<<OCIE1A) | (1<<OCIE1B); //| (1<<TOIE1); ; no overflow in CTC mode
 	//Enable ADC
-	ADCSRA |= (1<<ADEN) | (1<<ADPS2) | (1<<ADPS1); //Prescaler 64
+	for(uint8_t i=0;i<NUM_ADC_CHAN;i++)
+	{
+		adc_conv_cnt[i] = 0;
+		adc_conv_sum[i] = 0;
+	}
+	ADCSRA = (1<<ADIE) | (1<<ADPS2) | (1<<ADPS1); //Prescaler 64
+	ADCSRA |= (1<<ADEN);
 	adc_res[curr_adc_conv] = ADCW;
 	//Enable UART
 	uart_init();
 	sei();
 	uart_puts("Hello World!\r\n");
-	
+	adc_set_channel(0);
 	ADCSRA |= (1<<ADSC); //Start Conversion
 	led_show_percentage(3000);
 	uint32_t loop_cnt = 0;
@@ -252,13 +261,23 @@ int main(void)
 			switch(curr_adc_conv) {
 				case 0:
 					vmot_2mv = (float)adc_val * VBUS_2MV_PER_TICK;
+					adc_set_channel(5);
+					brake_pw = calc_brake_pw(vmot_2mv);
+					//new_pulse_width = brake_pw;
+					set_brake_pw(brake_pw);
+					TCCR1B |= (1<<CS11); //This starts the timer
+					led_show_percentage(brake_pw);
 					break;
 				case 1:
-					vpsu_2mv = (float)adc_val * VBUS_2MV_PER_TICK;
+				//these get reached
+					vpsu_2mv = adc_val + 6; //(float)adc_val * VBUS_2MV_PER_TICK + 3;
+					adc_set_channel(0);
 					break;
+					//TODO: Add phase current sampling
 				default:
 					break;
 			}
+			adc_conv_cnt[curr_adc_conv] = 0;
 			if(curr_adc_conv < MAX_ADC_CHAN_IDX)
 			{
 				curr_adc_conv++;
@@ -267,21 +286,17 @@ int main(void)
 			{
 				curr_adc_conv = 0;
 			}
+			ADCSRA |= (1<<ADSC); //Start Conversion
 		}
-		brake_pw = calc_brake_pw(vmot_2mv);
-		//new_pulse_width = brake_pw;
-		set_brake_pw(brake_pw);
-		TCCR1B |= (1<<CS11); //This starts the timer
-		led_show_percentage(brake_pw);
-		brake_pw += 2;
-		if(brake_pw >=PWM_CNT_TOP)
+		loop_cnt++;
+		if(loop_cnt >= 1000)
 		{
-			brake_pw = 0;
-			loop_cnt++;
+			loop_cnt = 0;
 			//sprintf(outstr, "Cnt: %i\r\n", loop_cnt);
-			//uart_puts(outstr);
+			uart_puts(outstr);
 		}
-		tmp_delay(40);
+		wdt_reset();
+		//tmp_delay(40);
 /*
 		LED1_PORT ^= (1<<LED1_IO);
 		tmp_delay(20);
@@ -425,6 +440,7 @@ void set_brake_pw(uint16_t pulse_width)
 	*/
 	//OCR1A somehow set to 10500?
 	print_val++;
+	sprintf(outstr, "Mot%i Bus%i PW%i Cnt%i\r\n", vmot_2mv, vpsu_2mv, brake_pw, adc_isr_cnt);
 	//sprintf(outstr, "0D%i,1D%i,2D%i,3D%i,4D%i,5D%i,6D%i,7D%i,8D%i,9D%i\r\n", dbg_var[0],dbg_var[1],dbg_var[2],dbg_var[3],dbg_var[4],dbg_var[5],dbg_var[6],dbg_var[7],dbg_var[8],dbg_var[9]);
 	//sprintf(outstr, "1L%i,1H%i,2L%i,2H%i,3L%i,3H%i,4L%i,4H%i,1A%i,TC%i,N%i\r\n", pwm_channels[0].on_ticks,pwm_channels[0].off_ticks,pwm_channels[1].on_ticks,pwm_channels[1].off_ticks,pwm_channels[2].on_ticks,pwm_channels[2].off_ticks,pwm_channels[3].on_ticks,pwm_channels[3].off_ticks,OCR1A,TCNT1,print_val);
 }
@@ -886,13 +902,15 @@ volatile uint16_t adc_res[2];
 */
 ISR (ADC_vect)
 {
+	//adc_isr_cnt++;
 	adc_isr_running = true;
 	uint16_t tmpval = ADCW; //Needed for next conv to start
 	if(adc_conv_cnt[curr_adc_conv] < ADC_CONV_AVG_SAMPLES)
 	{
 		adc_conv_sum[curr_adc_conv] += tmpval;
 		adc_conv_cnt[curr_adc_conv]++;
+		ADCSRA |= (1<<ADSC); //Start Conversion
 	}
-	
 	adc_isr_running = false;
+	adc_isr_cnt = tmpval;
 }
