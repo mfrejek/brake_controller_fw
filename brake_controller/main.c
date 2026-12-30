@@ -63,8 +63,8 @@
 #define VSENSE_DIV_RATIO			45		//Voltage divider ratio; 660k over 15k
 #define VBUS_2MV_PER_TICK		(1.28f * VSENSE_DIV_RATIO) / 1.024f
 
-#define BRAKE_VOLTAGE_START_2MV	(40000 / 2)	//Start braking at this DC voltage
-#define BRAKE_VOLTAGE_END_2MV	(50000 / 2)	//Full braking at this DC voltage
+#define BRAKE_VOLTAGE_START_2MV	(55000 / 2)	//Start braking at this DC voltage
+#define BRAKE_VOLTAGE_END_2MV	(65000 / 2)	//Full braking at this DC voltage
 #define BRAKE_VOLTAGE_START_ADC	(uint16_t) (BRAKE_VOLTAGE_START_2MV / VBUS_2MV_PER_TICK)	//Start braking at this ADC reading
 #define BRAKE_VOLTAGE_END_ADC	(uint16_t) (BRAKE_VOLTAGE_END_2MV / VBUS_2MV_PER_TICK)	//Max braking at this ADC reading
 #define BRAKE_VOLTAGE_GRADIENT ((float)(BRAKE_VOLTAGE_END_2MV - BRAKE_VOLTAGE_START_2MV) / (float)PWM_CNT_TOP) // PWM ticks per 2mV
@@ -288,6 +288,7 @@ int main(void)
 			}
 			ADCSRA |= (1<<ADSC); //Start Conversion
 		}
+		/*
 		loop_cnt++;
 		if(loop_cnt >= 1000)
 		{
@@ -295,6 +296,7 @@ int main(void)
 			//sprintf(outstr, "Cnt: %i\r\n", loop_cnt);
 			uart_puts(outstr);
 		}
+		*/
 		wdt_reset();
 		//tmp_delay(40);
 /*
@@ -440,7 +442,7 @@ void set_brake_pw(uint16_t pulse_width)
 	*/
 	//OCR1A somehow set to 10500?
 	print_val++;
-	sprintf(outstr, "Mot%i Bus%i PW%i Cnt%i\r\n", vmot_2mv, vpsu_2mv, brake_pw, adc_isr_cnt);
+	//sprintf(outstr, "Mot%i Bus%i PW%i Cnt%i\r\n", vmot_2mv, vpsu_2mv, brake_pw, adc_isr_cnt);
 	//sprintf(outstr, "0D%i,1D%i,2D%i,3D%i,4D%i,5D%i,6D%i,7D%i,8D%i,9D%i\r\n", dbg_var[0],dbg_var[1],dbg_var[2],dbg_var[3],dbg_var[4],dbg_var[5],dbg_var[6],dbg_var[7],dbg_var[8],dbg_var[9]);
 	//sprintf(outstr, "1L%i,1H%i,2L%i,2H%i,3L%i,3H%i,4L%i,4H%i,1A%i,TC%i,N%i\r\n", pwm_channels[0].on_ticks,pwm_channels[0].off_ticks,pwm_channels[1].on_ticks,pwm_channels[1].off_ticks,pwm_channels[2].on_ticks,pwm_channels[2].off_ticks,pwm_channels[3].on_ticks,pwm_channels[3].off_ticks,OCR1A,TCNT1,print_val);
 }
